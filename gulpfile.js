@@ -27,6 +27,12 @@ var path   = require('path');
 
 var doctrine = require('doctrine');
 
+// Настройки локальной Lampa переживают перезапуск браузера, см. tools/dev-settings.js
+var devSettings = require('./tools/dev-settings');
+
+// Выполнение выражений на телевизоре, см. tools/tv-bridge.js
+var tvBridge = require('./tools/tv-bridge');
+
 // *Optional* Depends on what JS features you want vs what browsers you need to support
 // *Not needed* for basic ES6 module import syntax support
 var babel = require('@rollup/plugin-babel').babel;
@@ -264,7 +270,15 @@ function sync_doc(){
 
 /** Следим за изменениями в файлах **/
 function watch(done){
-    var watcher = chokidar.watch([srcFolder,pubFolder,plgFolder], { persistent: true, ignored: [pubFolder + '/lang']});
+    // Папка plugins намеренно не отслеживается: её собирает tools/plugin-dev.js.
+    // Иначе два сборщика пишут один и тот же build/web/plugins/<имя>.js, и цепочка
+    // gulp, начавшаяся до правки, затирает свежий бандл своим — минуты через две
+    // после сборки, уже во время отладки. Отладка при этом идёт по коду, которого
+    // в браузере нет, и выглядит это как необъяснимое поведение плагина.
+    // ignoreInitial: без него chokidar при старте выдаёт событие 'add' на каждый
+    // существующий файл, и запуск dev-сервера всегда начинался с полной пересборки
+    // на полторы-две минуты — даже когда в build/web лежит актуальная сборка.
+    var watcher = chokidar.watch([srcFolder,pubFolder], { persistent: true, ignored: [pubFolder + '/lang'], ignoreInitial: true});
 
     var timer;
     var change = function(path){
@@ -299,7 +313,8 @@ function watch(done){
 function browser_sync(done) {
     browser.init({
         server: {
-            baseDir: bulFolder+'web/'
+            baseDir: bulFolder+'web/',
+            middleware: [tvBridge.middleware, devSettings.create(bulFolder+'web/')]
         },
         open: false,
         notify: false,
@@ -417,7 +432,26 @@ exports.pack_tizen   = series(sync_tizen, uglify_task, public_tizen, index_tizen
 exports.pack_github  = series(sync_github, uglify_task, public_github, write_manifest, index_github);
 exports.pack_plugins = series(plugins);
 exports.test         = series(test);
-exports.default = parallel(watch, browser_sync);
+/**
+ * Полная сборка при запуске — только если собирать действительно нечего.
+ *
+ * Раньше она случалась при каждом старте, потому что watcher сам её и запускал
+ * начальными событиями. Полторы-две минуты на каждый перезапуск сервера, при том
+ * что готовая сборка обычно уже лежит на месте.
+ */
+function first_build(done){
+    if(fs.existsSync(bulFolder + 'web/app.js')){
+        console.log('build/web на месте — полную сборку пропускаем');
+
+        return done();
+    }
+
+    console.log('build/web пуст — собираем с нуля, это небыстро');
+
+    return series(merge, plugins, sass_task, lang_task, sync_web, build_web)(done);
+}
+
+exports.default = parallel(series(first_build, watch), browser_sync);
 exports.debug = series(enable_debug_mode, this.default)
 exports.doc = series(sync_doc, buildDoc)
 exports.write_manifest = series(write_manifest)

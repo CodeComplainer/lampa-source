@@ -1,0 +1,16 @@
+services:
+  torrserver:
+    image: ghcr.io/yourok/torrserver:latest
+    container_name: torrserver
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./.torrserver:/opt/ts
+    environment:
+      # Порт веб-интерфейса и API
+      TS_PORT: "8090"
+      # Не завершать сервер по сигналу — удобно при перезапусках
+      TS_DONTKILL: "1"
+      # Аутентификацию не включаем: сервер только для локальной разработки
+      TS_HTTPAUTH: "0"

@@ -44,19 +44,36 @@ npm run doc          # документация из @doc-комментарие
 | `origin` | `yumata/lampa-source` — upstream, пушить нельзя |
 | `fork` | `CodeComplainer/lampa-source` — наш форк |
 
-- `tooling` — наши плагины, `tools/`, правки `gulpfile.js`. Живёт только в форке.
-- Ветки для MR отводятся **от `origin/main`**, чтобы в диффе была одна правка.
+**Рабочая копия живёт на `main`**, который следует за upstream. Наши плагины, `tools/`,
+`CLAUDE.md` и `docker-compose.yml` лежат в ней **неотслеживаемыми** и перечислены
+в `.git/info/exclude` — поэтому они не видны в `git status`, не попадают в коммиты
+и, главное, **не исчезают при переключении веток**.
 
-**Осторожно:** переход на ветку от upstream физически удаляет `tools/` и наши плагины
-из рабочей копии — они отслеживаются в `tooling`. Вернуть, не привязывая к ветке:
+Ветка `tooling` в форке хранит их копию — это резерв и способ поделиться. После заметных
+правок инструментов копию надо обновлять:
 
 ```bash
-git checkout tooling -- tools plugins/continue plugins/memory plugins/manager plugins/devtools && git reset
+git checkout tooling
+git add tools plugins/continue plugins/memory plugins/manager plugins/devtools CLAUDE.md
+git commit -m "chore(tools): ..." && git push && git checkout main
 ```
 
-Наши пути перечислены в `.git/info/exclude`, поэтому в `git status` они не мозолят глаза.
-После любой сборки в статусе появляются скомпилированные `plugins/*/css/style.css`
-и `public/css/app.css` — это побочный продукт gulp, перед коммитом их надо откатывать.
+Если файлы всё же пропали (например, после checkout ветки, где они отслеживаются),
+вернуть их неотслеживаемыми:
+
+```bash
+git checkout tooling -- tools plugins/continue plugins/memory plugins/manager plugins/devtools CLAUDE.md && git reset
+```
+
+Ветки для MR отводятся **от `origin/main`**, чтобы в диффе была одна правка.
+`gulpfile.js` и `.gitignore` — настоящие изменения отслеживаемых файлов upstream, они
+видны в статусе всегда и в MR попадать не должны; переключение на ветку от `origin/main`
+их откатывает, после чего быстрый цикл сборки ломается — восстанавливать так же,
+`git checkout tooling -- gulpfile.js .gitignore && git reset`.
+
+После сборки в статусе всплывают скомпилированные `plugins/*/css/style.css`
+и `public/css/app.css` — побочный продукт gulp, откатывать перед коммитом:
+`git checkout -- plugins public/css/app.css`.
 
 Собранные плагины публикуются из `C:\Work\lampa-plugins` (GitHub Pages) — порядок
 публикации описан в CLAUDE.md того репозитория. Локальные адреса, карточки для проверки

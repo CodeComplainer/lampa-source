@@ -2,139 +2,219 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## What this is
+## Что это
 
-Lampa is a media-center web app (torrents / online cinema / IPTV) that runs on TVs, Android, and browsers. This repo is the app source. The user runs Lampa on an **LG webOS TV** and wants to build **custom plugins** for it.
+Lampa — медиацентр (торренты / онлайн-кинотеатр / IPTV) для ТВ, Android и браузера.
+Здесь лежат исходники приложения. Практическая задача — **свои плагины** для LG webOS,
+область **только торренты**, онлайн-балансеры не используются.
 
-## Commands
+## Соглашения
 
-```bash
-npm install          # first-time setup
-npm run start        # gulp default: watch + build + browser-sync serving ./build/web at http://localhost:3000
-npm run debug        # same, but bundles with inline sourcemaps (isDebugEnabled = true)
-npm run test         # vitest (specs in ./spec)
-npm run doc          # generate JSDoc-style docs to ./build/doc/index.html from @doc comments
-```
+- **Комментарии, документация и описания MR — на русском.** Так написана сама Lampa,
+  так написаны наши плагины; английские вставки — единственный источник разнобоя.
+- **Сообщения коммитов — Conventional Commits на английском**: `feat:`, `fix:`, `docs:`,
+  `chore:`, при необходимости с областью — `fix(torrent): …`. Это структурные метаданные,
+  их читают инструменты и upstream.
+- Стиль кода Lampa: без точек с запятой, отступ 4 пробела, `let` вместо `const`,
+  jQuery (`$`) как глобальный. Плагины должны читаться как код самой Lampa.
+- Подпись коммитов проверяется хуками из соседнего репозитория
+  (`core.hooksPath` → `../lampa-plugins/.githooks`).
 
-There is no lint step. Tests use vitest; run a single test with `npx vitest run spec/seasons_parser.spec.js` (or `npx vitest -t "<test name>"`).
-
-Gulp packaging tasks (invoke with `npx gulp <task>`): `pack_webos`, `pack_tizen`, `pack_github` build platform bundles into `./build/<platform>/`; `pack_plugins` bundles all plugins; `write_manifest` regenerates `index/github/assembly.json`.
-
-## Fast local dev loop (for plugin work)
-
-`npm run start` must be running once to produce `build/web/` and serve it. Restarting it is cheap (~100 ms) as long as `build/web/app.js` exists: chokidar is started with `ignoreInitial`, so it no longer fires an `add` event per existing file and no longer triggers a full rebuild on every start. The full chain runs only when `build/web/` is empty, or when a `src/`/`public/` file actually changes — and that chain still costs **~1.5–2 min**, which is why plugin work must not go through it.
-
-Use the dedicated single-plugin builder instead (~1.5–3 s):
+## Команды
 
 ```bash
-node tools/plugin-dev.js <name> --watch
+npm install          # первая установка
+npm run start        # gulp: watch + сборка + browser-sync на http://localhost:3000
+npm run debug        # то же, но с inline sourcemaps
+npm run test         # vitest, спеки в ./spec и рядом с плагинами
+npm run doc          # документация из @doc-комментариев в ./build/doc/index.html
 ```
 
-It compiles `plugins/<name>/css/*.scss`, rolls up `plugins/<name>/<name>.js`, resolves `@@include` directives, and writes both `build/web/plugins/<name>.js` and `dest/<name>/<name>.js` — served at `http://localhost:3000/plugins/<name>.js`.
+Линтера для `src/` нет. Один тест — `npx vitest run spec/seasons_parser.spec.js`
+или `npx vitest -t "<название>"`.
 
-**`plugins/` is deliberately excluded from gulp's watcher** ([gulpfile.js:273](gulpfile.js:273)). While both watched it, they raced for the same output file: an edit kicked off gulp's 1.5–2 min chain, which ends by copying `dest/<name>/<name>.js` over `build/web/plugins/` ([gulpfile.js:184](gulpfile.js:184)) — overwriting a fresh bundle with one built before the edit, minutes later, in the middle of debugging. That produced bundles calling functions that weren't in them, and sessions spent debugging code the browser never had. Writing both paths from `plugin-dev.js` closes the remaining hole: a `src/` change still triggers the copy, but it now copies the same bytes.
+Сборка платформ (`npx gulp <task>`): `pack_webos`, `pack_tizen`, `pack_github`
+кладут результат в `./build/<платформа>/`; `pack_plugins` собирает все плагины;
+`write_manifest` перегенерирует `index/github/assembly.json`.
 
-**Loading a plugin without clicking through the TV UI**: Lampa reads its plugin list from localStorage key `plugins`, an array of `{url, status}`. Set it in the browser and reload:
+## Репозитории и ветки
+
+| Remote | Куда |
+|---|---|
+| `origin` | `yumata/lampa-source` — upstream, пушить нельзя |
+| `fork` | `CodeComplainer/lampa-source` — наш форк |
+
+- `tooling` — наши плагины, `tools/`, правки `gulpfile.js`. Живёт только в форке.
+- Ветки для MR отводятся **от `origin/main`**, чтобы в диффе была одна правка.
+
+**Осторожно:** переход на ветку от upstream физически удаляет `tools/` и наши плагины
+из рабочей копии — они отслеживаются в `tooling`. Вернуть, не привязывая к ветке:
+
+```bash
+git checkout tooling -- tools plugins/continue plugins/memory plugins/manager plugins/devtools && git reset
+```
+
+Наши пути перечислены в `.git/info/exclude`, поэтому в `git status` они не мозолят глаза.
+После любой сборки в статусе появляются скомпилированные `plugins/*/css/style.css`
+и `public/css/app.css` — это побочный продукт gulp, перед коммитом их надо откатывать.
+
+Собранные плагины публикуются из `C:\Work\lampa-plugins` (GitHub Pages) — порядок
+публикации описан в CLAUDE.md того репозитория. Локальные адреса, карточки для проверки
+и цикл отладки на телевизоре — в `CLAUDE.local.md` (не в git).
+
+## Быстрый цикл для работы над плагином
+
+`npm run start` нужен один раз, чтобы появился и раздавался `build/web/`. Перезапуск
+дешёвый (~100 мс), пока существует `build/web/app.js`: chokidar стартует с `ignoreInitial`
+и больше не выдаёт событие `add` на каждый файл. Полная цепочка запускается, только когда
+`build/web` пуст или реально изменился файл в `src/`/`public/`, и стоит она **1,5–2 минуты** —
+поэтому работа над плагином через неё идти не должна.
+
+```bash
+node tools/plugin-dev.js <имя> --watch    # 1,5–3 с
+```
+
+Собирает `plugins/<имя>/css/*.scss`, роллапит `plugins/<имя>/<имя>.js`, раскрывает
+`@@include` и пишет **и** `build/web/plugins/<имя>.js`, **и** `dest/<имя>/<имя>.js` —
+результат отдаётся на `http://localhost:3000/plugins/<имя>.js`.
+
+**Папка `plugins/` намеренно исключена из watcher gulp** ([gulpfile.js:273](gulpfile.js:273)).
+Пока за ней следили оба, они писали один файл наперегонки: правка запускала двухминутную
+цепочку gulp, которая заканчивается копированием `dest/<имя>/<имя>.js` поверх
+`build/web/plugins/` ([gulpfile.js:184](gulpfile.js:184)) — и затирала свежий бандл сборкой,
+сделанной **до** правки, уже посреди отладки. Отсюда брались бандлы с вызовом функции без её
+определения и часы отладки кода, которого в браузере нет. Запись в оба пути из `plugin-dev.js`
+закрывает остаток: пересборка `src` по-прежнему копирует, но теперь те же байты.
+
+Подключить плагин в браузере, не трогая интерфейс ТВ (Lampa читает список из localStorage):
 
 ```js
 localStorage.setItem('plugins', JSON.stringify([{url: 'http://localhost:3000/plugins/devtest.js', status: 1}]))
 ```
 
-`plugins/devtest/` is a scratch plugin used to smoke-test this loop (adds a menu item + Noty). Verify a plugin loaded by checking its `window.plugin_<name>_ready` flag.
+Загрузился ли плагин — по флагу `window.plugin_<имя>_ready`. `plugins/devtest/` существует
+ровно для проверки этого цикла.
 
-`docker-compose.yml` runs TorrServer (`ghcr.io/yourok/torrserver`) at `http://localhost:8090` for testing torrent playback locally; data lands in the gitignored `.torrserver/`.
+`docker-compose.yml` поднимает TorrServer (`ghcr.io/yourok/torrserver`) на
+`http://localhost:8090`; данные — в игнорируемой `.torrserver/`.
 
-### Settings survive a fresh browser profile
+### Настройки переживают чистый профиль браузера
 
-The debug browser starts with an empty profile, so Lampa's localStorage — parser, TorrServer
-address, plugin list — is wiped every session. `tools/dev-settings.js` hooks browser-sync and
-injects a snippet ahead of `app.js` that restores a snapshot from the gitignored
-`tools/dev-settings.json`. Keys already present are never overwritten, so changes made in the
-app survive a reload. To capture the current state, run `devSettingsSave()` in the browser console.
+Отладочный браузер стартует с пустым localStorage, то есть каждый раз без парсера, адреса
+TorrServer и списка плагинов. `tools/dev-settings.js` цепляется к browser-sync и вставляет
+перед `app.js` скрипт, восстанавливающий снимок из `tools/dev-settings.json` (не в git).
+Уже заданные ключи не перетираются, поэтому правки в самом приложении переживают перезагрузку.
+Снять текущее состояние — `devSettingsSave()` в консоли браузера.
 
-### Debugging on the TV
+### Отладка на телевизоре
 
-`video.audioTracks` does not exist in Chrome and webOS builds its track list from
-`webos.sourceInfo` ([video.js:652](src/interaction/player/video.js:652)), so **audio and subtitle
-switching cannot be tested in the browser at all** — only on the device.
+`video.audioTracks` в Chrome не существует, а webOS строит список дорожек из
+`webos.sourceInfo` ([video.js:652](src/interaction/player/video.js:652)) — поэтому
+**аудиодорожки и субтитры в браузере не проверяются в принципе**, только на устройстве.
+Событий `tracks` и `subs` там тоже не бывает: приезжают `webos_tracks` / `webos_subs`.
 
-Lampa's own «Консоль → Терминал» is not usable for this: verified that the CUB server does not
-relay `terminal_eval` between devices of an account, the channel only works from their own web UI.
+Штатная «Консоль → Терминал» для этого не годится: проверено, что сервер CUB не пересылает
+`terminal_eval` между устройствами аккаунта, канал работает только из их веб-интерфейса.
 
-Instead, `plugins/devtools/` opens a channel to the dev server: the TV polls it, evaluates what
-comes back and returns the result, and ships its console along the way. Connect it once on the TV
-as `http://<laptop-ip>:3000/plugins/devtools.js`, then:
+Вместо этого `plugins/devtools/` открывает канал к dev-серверу: телевизор сам опрашивает его,
+выполняет присланное и возвращает результат, попутно отправляя консоль. Один раз подключается
+как `http://<ip-ноутбука>:3000/plugins/devtools.js`, дальше весь цикл — одна команда:
 
 ```bash
 node tools/tv.js --deploy memory
 ```
 
-That is the whole debug cycle: it builds the plugin, points the TV at this machine, restarts
-Lampa and **waits until the plugin is actually loaded** (~10 s). Without the wait, the next
-command lands in a still-loading Lampa and answers "no response", which reads like a broken
-plugin.
+Она собирает плагин, переводит телевизор на сборку с этой машины, перезапускает Lampa
+и **дожидается**, что плагин действительно загрузился (~10 с). Без ожидания следующая команда
+попадает в ещё не загрузившуюся Lampa и отвечает «нет ответа», а это легко принять за поломку.
 
-`--state` dumps the current screen, card, audio and subtitle tracks, player `params` and the
-stored record — the things worth looking at during playback. `--press <selector>` clicks for
-the user, `--plugins` lists what is connected and from where, `--logs` prints the TV console,
-`--local` / `--github` switch every own plugin at once, `--status` shows whether the TV is
-connected, `--reload` restarts Lampa. Arbitrary expressions still work: `node tools/tv.js "<js>"`.
+`--state` показывает экран, карточку, дорожки, субтитры, `params` плеера и запись в памяти
+плагина; `--press <селектор>` нажимает за пользователя; `--plugins` — что подключено и откуда;
+`--logs` — консоль телевизора; `--local` / `--github` переключают все свои плагины разом;
+`--reload`, `--status`. Произвольное выражение — `node tools/tv.js "<js>"`, но лучше именованные
+команды: `$(...)` из jQuery bash съедает как подстановку команды.
 
-Prefer the named commands over raw expressions in bash: a `$(...)` from jQuery is eaten by the
-shell as command substitution.
+Канал выполняет присланный код, поэтому ограничен локальной сетью с обеих сторон: плагин
+не стартует, если адрес загрузки не приватный, а мост (`tools/tv-bridge.js`) отвечает `403`
+остальным. **`devtools` публиковать нельзя.**
 
-The channel evaluates arbitrary code, so it is restricted to the local network on both ends: the
-plugin refuses to start unless the address it was loaded from is private, and the bridge
-(`tools/tv-bridge.js`) answers `403` to everyone else. **`devtools` must never be published.**
+## Архитектура сборки
 
-## Build architecture
+Gulp + Rollup, конфигов кроме `gulpfile.js` нет.
 
-Gulp + Rollup, no bundler config files beyond `gulpfile.js`.
+- **Приложение**: задача `merge` роллапит `src/app.js` в один IIFE `dest/app.js` (Rollup + Babel).
+  `uglify_task` собирает `dest/app.min.js` и подставляет `{__APP_HASH__}` / `{__APP_BUILD__}`.
+  `build_web` копирует результат в `build/web/`.
+- **Плагины**: задача `plugins` обходит подкаталоги `plugins/` и для каждого `X` роллапит
+  `plugins/X/X.js` → `dest/X/X.js`. **Имя входного файла обязано совпадать с именем папки.**
+  SCSS из `plugins/X/css/*.scss` компилируется и минифицируется на месте.
+- **`@@include`**: плагины через `gulp-file-include` вшивают CSS прямо в бандл
+  (`@@include('../plugins/foo/css/style.css')`) — поэтому плагин это один самодостаточный `.js`.
 
-- **App bundle**: `merge` task rolls up `src/app.js` (entry) → single IIFE `dest/app.js` via Rollup + Babel (`@babel/preset-env`). `uglify_task` concats to `dest/app.min.js` and substitutes `{__APP_HASH__}` / `{__APP_BUILD__}` placeholders. `build_web` copies the result to `build/web/`.
-- **Plugins**: the `plugins` task iterates every subdirectory of `plugins/`, and for each folder `X` rolls up `plugins/X/X.js` → `dest/X/X.js`, then copies to `build/web/plugins/X.js`. **The entry file must be named after its folder** (`plugins/foo/foo.js`). SCSS in `plugins/X/css/*.scss` is compiled + minified in place.
-- **`@@include` directive**: plugin sources use `gulp-file-include` (`@@include('../plugins/foo/css/style.css')`) to inline CSS/assets into the JS bundle at build time. This is why plugins ship as a single self-contained `.js`.
-- `watch` debounces changes and re-runs `series(merge, plugins, sass_task, lang_task, sync_web, build_web)`; browser-sync serves `build/web/`.
+## Устройство приложения (`src/`)
 
-## App structure (`src/`)
+Точка входа — `src/app.js`. Он связывает модули и ближе к концу собирает глобальный
+**`window.Lampa`** примерно из 120 модулей. Это и есть API для плагинов: они обращаются
+к `Lampa.Component`, `Lampa.Storage`, `Lampa.Listener`, `Lampa.Manifest` и **не импортируют**
+из `src/`.
 
-`src/app.js` is the entry point. It wires every module and, near the end, assigns the global **`window.Lampa`** object exposing ~120 modules (see the large `window.Lampa = { ... }` literal). This global is the plugin API surface — plugins reference `Lampa.Component`, `Lampa.Storage`, `Lampa.Listener`, `Lampa.Manifest`, etc., and do **not** import from `src/`.
+- `src/core/` — фундамент: `manifest.js` (версии, домены, реестр плагинов через сеттер
+  `Manifest.plugins`), `plugins.js` (загрузка внешних плагинов по URL), `storage/`, `account/`,
+  `api/`, `platform.js`, `controller.js` (навигация пультом), `component.js`
+  (`Component.add(name, class)` — реестр экранов).
+- `src/interaction/` — интерфейс: `activity/` (жизненный цикл экранов), `player/`, `settings/`,
+  `card.js`, `menu/`, `select.js`, `scroll.js`.
+- `src/components/` — функциональные компоненты (например `torrents/parser.js`, покрыт спеками).
+- `src/services/`, `src/utils/`, `src/templates/`, `src/lang/` (`ru`/`en` в бандле, остальные
+  подгружаются), `src/sass/`.
 
-Directory roles:
-- `src/core/` — foundation: `manifest.js` (versions, domains, plugin registry via `Manifest.plugins` setter), `plugins.js` (loads external plugins by URL from Storage), `storage/`, `account/`, `api/`, `platform.js`, `controller.js` (D-pad/remote navigation), `component.js` (`Component.add(name, class)` registry for screens).
-- `src/interaction/` — UI: `activity/` (screen lifecycle), `player/`, `settings/`, `card.js`, `menu/`, `head/`, `select.js`, `scroll.js`, etc.
-- `src/components/` — feature components (e.g. `torrents/parser.js`, covered by specs).
-- `src/services/`, `src/utils/`, `src/templates/`, `src/lang/` (translations; `ru`/`en` bundled, others fetched at runtime), `src/sass/`.
+Полезное про плеер, что стоило времени:
 
-`src/core/manifest.js` holds `app_version`/`css_version` (used to gate features via `Manifest.app_digital`), domain names, and the in-app plugin list.
+- Плеер и список файлов торрента — **не активности**, а `Modal` поверх карточки. После просмотра
+  событие `activity`/`start` не приходит; обновляться надо на `Lampa.Player.listener` `destroy`.
+- Канала `Lampa.Listener.follow('player', …)` не существует — события плеера живут на
+  отдельном `Lampa.Player.listener`.
+- Выбор дорожки и субтитров переносится между сериями через `params` плеера
+  (`Video.saveParams` / `setParams`), и на webOS это единственный способ не драться
+  с его собственными умолчаниями.
 
-## Plugin architecture
+## Устройство плагина
 
-Plugins are standalone `.js` files loaded at runtime by URL through the in-app Extensions UI (`src/core/plugins.js` → `Storage.get('plugins')`). They interact only through `window.Lampa`. Structure of `plugins/*/` (see `plugins/iptv`, `plugins/online`, `plugins/snow` as references — simple → complex):
+Плагин — самостоятельный `.js`, который Lampa грузит по URL из `Storage.get('plugins')`
+(`src/core/plugins.js`). Взаимодействие только через `window.Lampa`. Образцы по возрастанию
+сложности: `plugins/iptv`, `plugins/online`, `plugins/snow`.
 
 ```js
 function startPlugin() {
-    if (window.plugin_foo_ready) return
-    window.plugin_foo_ready = true            // idempotency guard, always present
+    if (window.plugin_foo_ready) return   // защита от повторной инициализации, нужна всегда
 
-    // Register a manifest (adds to menu, main screen rows, etc.)
-    Lampa.Manifest.plugins = { type: 'video', name: 'Foo', component: 'foo', ... }
+    window.plugin_foo_ready = true
 
-    // Register a screen component if the plugin has its own page
+    Lampa.Manifest.plugins = {type: 'video', name: 'Foo', component: 'foo'}
     Lampa.Component.add('foo', ComponentClass)
 }
 
-// Run now if app is ready, else wait for the ready event
 if (window.appready) startPlugin()
-else Lampa.Listener.follow('app', e => { if (e.type === 'ready') startPlugin() })
+else Lampa.Listener.follow('app', (e) => { if (e.type === 'ready') startPlugin() })
 ```
 
-Key plugin APIs: `Lampa.Component.add`, `Lampa.Manifest.plugins` (setter appends), `Lampa.ContentRows.add` (v3.0+, gate with `Lampa.Manifest.app_digital >= 300`), `Lampa.Storage`, `Lampa.Listener`, `Lampa.Settings`/`SettingsApi` (config screens), `Lampa.Lang` (translations), `Lampa.Activity`, `Lampa.Player`.
+Основное из API: `Lampa.Component.add`, `Lampa.Manifest.plugins` (сеттер дописывает),
+`Lampa.ContentRows.add` (с 3.0, закрывать проверкой `Lampa.Manifest.app_digital >= 300`),
+`Lampa.Storage`, `Lampa.Listener`, `Lampa.SettingsApi`, `Lampa.Lang`, `Lampa.Activity`,
+`Lampa.Player`.
 
-**Building a custom plugin here**: create `plugins/myplugin/myplugin.js` (+ optional `css/`, `lang.js`, `component.js`), run `npm run start`, and the bundled result is served at `http://localhost:3000/plugins/myplugin.js`. Add that URL in Lampa's plugin catalog on the TV to load it. Note: several plugin folders are gitignored (`plugins/clear`, `anime`, `trailers`, etc.) — untracked local plugins are expected.
+Полезно выносить отладочный доступ в `window.__<имя>` — тогда логику можно гонять на живых
+данных из консоли, не пересобирая. Чистые функции (разбор, отбор, решения) держать отдельными
+модулями с тестами рядом, в основном файле оставлять интерфейс и оркестрацию.
 
-## Notes
+Часть папок в `plugins/` игнорируется (`clear`, `anime`, `trailers` и другие) — чужие
+локальные плагины там ожидаемы.
 
-- Version 3.0 restructured the project; see [UPGRADE.md](UPGRADE.md) for migration and API changes. Gate new-API usage on `Lampa.Manifest.app_digital`.
-- jQuery (`$`) is a global used throughout, including in plugins.
-- Comments and console logs are largely in Russian; keep new comments consistent with surrounding code.
+## Прочее
+
+- Версия 3.0 перетряхнула проект, см. [UPGRADE.md](UPGRADE.md); новые API закрывать
+  проверкой `Lampa.Manifest.app_digital`.
+- Свой разбор названий раздач в `plugins/continue/parse.js` существует потому, что штатный
+  `TitleParser` имеет три дыры, а править апстрим мы не можем: `CAMRip`/`TSRip` не
+  распознаются, кириллическая «х» в `03х01` даёт первый сезон вместо третьего,
+  `HDR10+` не считается за HDR.
